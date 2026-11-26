@@ -1,0 +1,14 @@
+name = "xiangqi-multiplayer"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+[durable_objects]
+bindings = [
+  { name = "LOBBY", class_name = "XiangqiLobby" },
+  { name = "ROOM", class_name = "XiangqiRoom" }
+]
+
+# SQLite-backed Durable Objects are included on the Cloudflare Workers Free plan!
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["XiangqiLobby", "XiangqiRoom"]

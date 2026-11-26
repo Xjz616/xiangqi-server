@@ -1,0 +1,11 @@
+{
+  "name": "xiangqi-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Workers + Durable Objects WebSocket backend for Xiangqi online matchmaking, rooms, reconnection, and spectating.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "type": "module"
+}
