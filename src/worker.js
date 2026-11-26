@@ -75,9 +75,8 @@ export class XiangqiLobby {
     const token = url.searchParams.get("token") || crypto.randomUUID();
 
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ token, joinedAt: Date.now() });
+    server.serializeAttachment({ token, matched: false, joinedAt: Date.now() });
 
-    this.tryMatch();
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -85,27 +84,31 @@ export class XiangqiLobby {
     const sockets = this.ctx.getWebSockets();
     const waiting = [];
     for (const ws of sockets) {
-      if (ws.readyState === 1) waiting.push(ws);
+      const att = ws.deserializeAttachment() || {};
+      if (!att.matched) waiting.push(ws);
     }
 
-    // Broadcast queue status
-    for (const ws of waiting) {
-      try {
-        ws.send(JSON.stringify({ type: "queue_status", waiting: waiting.length }));
-      } catch (_) {}
-    }
-
-    // Pair two players as soon as 2+ are waiting
+    // Pair two players as soon as 2+ are waiting (do NOT prematurely close on server; let iOS Safari receive 'matched' first!)
     while (waiting.length >= 2) {
       const ws1 = waiting.shift();
       const ws2 = waiting.shift();
+      const att1 = ws1.deserializeAttachment() || {};
+      const att2 = ws2.deserializeAttachment() || {};
+      att1.matched = true;
+      att2.matched = true;
+      ws1.serializeAttachment(att1);
+      ws2.serializeAttachment(att2);
+
       const roomCode = genRoomCode();
       const redFirst = Math.random() < 0.5;
+      try { ws1.send(JSON.stringify({ type: "matched", roomCode, preferredSide: redFirst ? 0 : 1 })); } catch (_) {}
+      try { ws2.send(JSON.stringify({ type: "matched", roomCode, preferredSide: redFirst ? 1 : 0 })); } catch (_) {}
+    }
+
+    // Broadcast remaining queue status
+    for (const ws of waiting) {
       try {
-        ws1.send(JSON.stringify({ type: "matched", roomCode, preferredSide: redFirst ? 0 : 1 }));
-        ws2.send(JSON.stringify({ type: "matched", roomCode, preferredSide: redFirst ? 1 : 0 }));
-        ws1.close(1000, "matched");
-        ws2.close(1000, "matched");
+        ws.send(JSON.stringify({ type: "queue_status", waiting: waiting.length }));
       } catch (_) {}
     }
   }
@@ -113,7 +116,10 @@ export class XiangqiLobby {
   async webSocketMessage(ws, message) {
     try {
       const msg = JSON.parse(message);
-      if (msg && msg.type === "ping") {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "join_queue") {
+        this.tryMatch();
+      } else if (msg.type === "ping") {
         ws.send(JSON.stringify({ type: "pong" }));
       }
     } catch (_) {}
@@ -194,28 +200,39 @@ export class XiangqiRoom {
     const url = new URL(request.url);
     const token = url.searchParams.get("token") || crypto.randomUUID();
     const pref = parseInt(url.searchParams.get("side") ?? "-1", 10); // 0=Red, 1=Black, -1=auto
+    const forceSpectate = url.searchParams.get("spectate") === "1";
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    // Assign role (supports seamless reconnection via token!)
-    let role = -1; // 0=Red, 1=Black, -1=Spectator
-    if (this.roomState.redToken === token) {
-      role = 0;
-    } else if (this.roomState.blackToken === token) {
-      role = 1;
-    } else if (pref === 0 && !this.roomState.redToken) {
-      this.roomState.redToken = token;
-      role = 0;
-    } else if (pref === 1 && !this.roomState.blackToken) {
-      this.roomState.blackToken = token;
-      role = 1;
-    } else if (!this.roomState.redToken) {
-      this.roomState.redToken = token;
-      role = 0;
-    } else if (!this.roomState.blackToken) {
-      this.roomState.blackToken = token;
-      role = 1;
+    // Check who is currently online BEFORE assigning role
+    const currentPresence = this.countConnectedPlayers();
+
+    // Assign role:
+    // - Explicit spectate=1 -> Spectator (-1)
+    // - Matching redToken/blackToken AND that seat is offline -> Reconnect as Red(0)/Black(1)
+    // - Matching token while seat is ALREADY online in another tab -> Spectator (-1)
+    // - Empty seat -> take Red/Black
+    // - Both seats already bound to other tokens -> Spectator (-1)
+    let role = -1;
+    if (!forceSpectate) {
+      if (this.roomState.redToken === token) {
+        role = currentPresence.redOnline ? -1 : 0;
+      } else if (this.roomState.blackToken === token) {
+        role = currentPresence.blackOnline ? -1 : 1;
+      } else if (pref === 0 && !this.roomState.redToken) {
+        this.roomState.redToken = token;
+        role = 0;
+      } else if (pref === 1 && !this.roomState.blackToken) {
+        this.roomState.blackToken = token;
+        role = 1;
+      } else if (!this.roomState.redToken) {
+        this.roomState.redToken = token;
+        role = 0;
+      } else if (!this.roomState.blackToken) {
+        this.roomState.blackToken = token;
+        role = 1;
+      }
     }
 
     await this.saveState();
