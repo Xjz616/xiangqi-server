@@ -183,7 +183,7 @@ export default {
           const roomStub = env.ROOM.get(env.ROOM.idFromName(code));
           return proxyJson(roomStub, "https://room/internal/force-close", "POST", { reason: "管理员强制关闭房间" });
         }
-        return proxyRawJson(adminStub, "https://admin/internal/ban", request.method, bodyText);
+        return proxyRawJson(adminStub, `https://admin/internal/ban${url.search}`, request.method, bodyText);
       }
 
       if (url.pathname === "/ws/admin/room/close" && request.method === "POST") {
