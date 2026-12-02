@@ -1,69 +1,28 @@
-# xiangqi-server · 弈道中国象棋联机后端
+# 弈道 · 中国象棋联机与监控后端（Cloudflare Workers + SQLite Durable Objects）
 
-运行在 **Cloudflare Workers（免费版）+ SQLite Durable Objects** 上的权威实时象棋联机服务端，为「弈道 · 中国象棋」提供毫秒级 WebSocket 匹配、权威对局房间、服务端计钟与实时观战大厅。
+基于 Cloudflare Workers 免费版与 SQLite-backed Durable Objects 构建的权威中国象棋联机、棋谱回放、天梯积分与后台监控后端。
 
-- **配套前端仓库**：[Xjz616/mywebsite-chinese_chess](https://github.com/Xjz616/mywebsite-chinese_chess)
-- **线上前端地址**：[https://chinese-chess-8r0.pages.dev/](https://chinese-chess-8r0.pages.dev/)
+## Durable Objects 架构
+1. **`XiangqiLobby`**：随机匹配大厅、公开观战房间列表（`/ws/rooms`）与管理员全量房间索引（`/internal/admin-rooms`）。
+2. **`XiangqiRoom`**：权威对局房间（WebSocket Hibernation API、局时/步时计钟、Alarm 自动清理、对局结束自动结算 Elo、支持管理员强制关房）。
+3. **`XiangqiAdmin`**（`v2` SQLite 迁移）：
+   - 零费用访客统计与地理位置聚合（读取 `CF-Connecting-IP` 与 `request.cf`，自动滚动保留 30 天 / 最近 5,000 条）
+   - IP 黑名单封禁/解封
+   - 8 位短 ID 棋谱回放快照存储（保留 30 天 / 最近 2,000 条）
+   - 基于客户端 `token` 的棋手昵称与 K=32 Elo 天梯榜
 
----
+## 接口列表（通过前端 `/ws/*` 服务绑定转发）
+- `GET /ws/rooms`：公开活跃房间列表
+- `WS /ws/lobby`、`WS /ws/room/:code`：匹配大厅与对局房间 WebSocket
+- `POST /ws/track`：静默访客上报与黑名单校验
+- `POST /ws/replay`、`GET /ws/replay/:id`：保存与读取棋谱回放快照
+- `GET/POST /ws/profile`、`GET /ws/leaderboard`：棋手昵称、战绩与天梯排行榜
+- `POST /ws/admin/login`：管理员密码登录换取 12 小时 HMAC-SHA256 Token
+- `GET /ws/admin/overview`、`POST/DELETE /ws/admin/ban`、`POST /ws/admin/room/close`：受保护的后台监控与管理接口
 
-## 核心架构与特性
-
-### 1. 双 Durable Object 架构（零额外数据库费用）
-- **`XiangqiLobby`（全局随机匹配大厅）**：
-  - 维护在线随机匹配队列，自动配对红黑双方并分配唯一 6 位 `CFxxxx` 房间号；
-  - 在内存中维护活跃公开房间索引（0 SQLite 写入开销），为 `/ws/rooms` 提供低延迟观战列表。
-- **`XiangqiRoom`（权威对局房间）**：
-  - 基于 **WebSocket Hibernation API** 实现，空闲休眠期间不消耗计费时长；
-  - **SQLite 持久化状态 + Alarm 自动清理**：未结束棋局无操作 24 小时自动清理，已结束棋局 2 小时自动清理；
-  - **权威局时 / 步时计钟**：服务端记录每步时间戳，结合 Durable Object `alarm()` 实现断线/挂机自动超时判负；
-  - **断线重连与只读观战**：基于客户端 `token` 识别原棋手席位恢复对局；非原棋手或同席位多开自动进入只读观战模式并同步实时观战人数；
-  - **完整对局协议**：支持走棋广播、悔棋申请/应答、提和/同意、认输、换边重开及 10 组预设快捷聊天短语。
-
-### 2. 同域服务绑定转发（国内移动端友好）
-前端通过 Cloudflare Pages Functions 的 Service Binding（`XIANGQI_SERVER`）将 `/ws/*` 透明转发至本 Worker，避免客户端直连 `*.workers.dev` 域名受阻，同时兼容 iOS 15 Safari 匹配握手。
-
----
-
-## 接口路由
-
-| 路径 | 协议 / 方法 | 说明 |
-| :--- | :---: | :--- |
-| `/` 或 `/health` | `GET` | 健康检查，返回服务状态 JSON |
-| `/ws/rooms` | `GET` | 获取当前活跃对局房间列表（含观战人数、计钟模式） |
-| `/ws/lobby` | `WebSocket` | 接入随机匹配大厅 |
-| `/ws/room/:code` | `WebSocket` | 加入指定房间对弈、重连或观战 |
-
-### 支持计钟预设（`CLOCK_PRESETS`）
-- `unlimited`：不限时
-- `5_30`：5 分钟局时 + 30 秒步时
-- `10_60`：10 分钟局时 + 60 秒步时（默认）
-- `20_90`：20 分钟局时 + 90 秒步时
-
----
-
-## 目录结构
-
-```text
-xiangqi-server/
-├── src/
-│   └── worker.js       # Workers 入口 + XiangqiLobby & XiangqiRoom Durable Objects
-├── wrangler.toml       # Durable Objects 绑定与 SQLite v1 迁移配置
-├── package.json        # Wrangler dev/deploy 脚本
-├── DEPLOY_CN.md        # 中文部署与 Pages 服务绑定指南
-└── README.md
-```
-
----
-
-## 本地开发与部署
-
+## 部署与管理员密码配置
 ```bash
-# 本地启动开发服务器
-npm run dev
-
-# 部署至 Cloudflare Workers 免费版
-npm run deploy
+npx wrangler deploy
+npx wrangler secret put ADMIN_PASSWORD
 ```
-
-> 部署完成后，请在前端 Cloudflare Pages 项目的 **Service bindings** 中添加 `XIANGQI_SERVER -> xiangqi-multiplayer`，即可通过前端同域 `/ws/*` 路径直接连通本服务。详细步骤见 [DEPLOY_CN.md](DEPLOY_CN.md)。
+> 严禁将 `ADMIN_PASSWORD` 明文写入仓库，必须通过 Cloudflare Workers Secret 配置。

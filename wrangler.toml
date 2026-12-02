@@ -5,10 +5,15 @@ compatibility_date = "2026-01-01"
 [durable_objects]
 bindings = [
   { name = "LOBBY", class_name = "XiangqiLobby" },
-  { name = "ROOM", class_name = "XiangqiRoom" }
+  { name = "ROOM", class_name = "XiangqiRoom" },
+  { name = "ADMIN", class_name = "XiangqiAdmin" }
 ]
 
 # SQLite-backed Durable Objects are included on the Cloudflare Workers Free plan!
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["XiangqiLobby", "XiangqiRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["XiangqiAdmin"]
